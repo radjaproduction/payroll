@@ -3406,6 +3406,12 @@
         </div>
       </div>
       <div style="height:1px;background:var(--muted);margin:16px 0;"></div>
+      <div class="setting-form-box">
+        <div style="font-size:13px;font-weight:800;color:var(--text);margin-bottom:5px;"><i class="fa-solid fa-database" style="margin-right:6px;color:var(--primary3);"></i>Backup Data Lengkap</div>
+        <div style="font-size:10.5px;color:var(--muted);font-weight:600;line-height:1.55;margin-bottom:12px;">Unduh seluruh data payroll dari Supabase, termasuk master, pekerjaan, pinjaman, pembayaran, dan tambahan. File backup berisi data sensitif pegawai; simpan di lokasi yang aman.</div>
+        <button id="backupPayrollBtn" onclick="unduhBackupPayroll()" style="width:100%;background:linear-gradient(135deg,var(--primary3),var(--primary));color:#fff;border:0;border-radius:10px;padding:12px;font-size:12px;font-weight:800;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><i class="fa-solid fa-download"></i> UNDUH BACKUP JSON</button>
+      </div>
+      <div style="height:1px;background:var(--muted);margin:16px 0;"></div>
       <div class="setting-section">Master Data</div>
       <div class="setting-row" onclick="bukaList('bagian')">
         <div class="setting-row-label"><i class="fa-solid fa-layer-group"></i> Bagian</div>
@@ -4546,6 +4552,72 @@
         forEach: (cb) => docs.forEach(cb)
       };
     }
+
+    const BACKUP_TABLES = [COL.master, COL.harga, COL.input, COL.pinjaman, COL.bayar, 'tambahan'];
+
+    async function _ambilSemuaBarisBackup(table) {
+      const PAGE_SIZE = 1000;
+      const rows = [];
+      let from = 0;
+      while (true) {
+        const { data, error } = await sb.from(table)
+          .select('*')
+          .order('id', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+        if (error) throw new Error(`Gagal membaca tabel ${table}: ${error.message}`);
+        if (!data || data.length === 0) break;
+        rows.push(...data);
+        from += data.length;
+      }
+      return rows;
+    }
+
+    function _unduhJSONBackup(payload, prefix) {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${prefix}_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    window.unduhBackupPayroll = async () => {
+      const button = $('backupPayrollBtn');
+      if (!button || button.disabled) return;
+      const confirmed = window.confirm('Unduh backup lengkap seluruh data payroll? File ini berisi data pribadi dan nominal gaji pegawai. Pastikan perangkat dan lokasi penyimpanannya aman.');
+      if (!confirmed) return;
+
+      button.disabled = true;
+      button.style.opacity = '.65';
+      const originalLabel = button.innerHTML;
+      button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> MENYIAPKAN BACKUP...';
+      try {
+        const tables = {};
+        for (const table of BACKUP_TABLES) tables[table] = await _ambilSemuaBarisBackup(table);
+        const recordCounts = Object.fromEntries(BACKUP_TABLES.map(table => [table, tables[table].length]));
+        _unduhJSONBackup({
+          format: 'radja-payroll-backup',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          source: 'payroll',
+          scope: 'all-readable-rows',
+          recordCounts,
+          tables
+        }, 'backup-payroll');
+        const total = Object.values(recordCounts).reduce((sum, count) => sum + count, 0);
+        showToast(`✅ Backup selesai: ${total} baris dari ${BACKUP_TABLES.length} tabel.`);
+      } catch (error) {
+        console.error('Backup Payroll gagal:', error);
+        showToast('❌ Backup gagal: ' + (error.message || 'Kesalahan tidak diketahui'), 6000);
+      } finally {
+        button.disabled = false;
+        button.style.opacity = '';
+        button.innerHTML = originalLabel;
+      }
+    };
 
     function sbWatch(collRef, onNext, onError, queryModifier) {
       const table = collRef.__table;
